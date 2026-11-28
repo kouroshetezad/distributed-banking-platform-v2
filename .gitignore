@@ -1,0 +1,22 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# runtime data: shard databases, the registry, the coordinator journal
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# ad-hoc diagnostics
+_probe_*.py
+
+# report builds
+*.aux
+*.log
+*.out
+
+# the assignment handout, not our work
+Assignment 3*.pdf

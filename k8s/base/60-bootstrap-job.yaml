@@ -1,0 +1,32 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: bank-bootstrap
+  namespace: bank
+  labels: {app: bank-bootstrap}
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels: {app: bank-bootstrap}
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: bootstrap
+          image: bank/platform:latest
+          imagePullPolicy: IfNotPresent
+          args: ["bootstrap"]
+          env:
+            - {name: ROLE, value: bootstrap}
+            - {name: REGISTRY_URL, value: "http://registry:8500"}
+            - {name: NAMESPACE, value: bank}
+            - {name: SHARDS, value: "A,B"}
+            - {name: DB_MEMBERS, value: "2"}
+            - {name: SHARD_RANGES, valueFrom: {configMapKeyRef: {name: bank-config, key: SHARD_RANGES}}}
+            - {name: APP_REPLICAS, value: "A:http://shard-a-app:8080;B:http://shard-b-app:8080"}
+            - name: INTERNAL_TOKEN
+              valueFrom: {secretKeyRef: {name: bank-secrets, key: INTERNAL_TOKEN}}
+          resources:
+            requests: {cpu: "10m", memory: "32Mi"}
+            limits: {cpu: "100m", memory: "128Mi"}

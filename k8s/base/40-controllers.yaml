@@ -1,0 +1,134 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: failover
+  namespace: bank
+  labels: {app: failover}
+spec:
+  selector: {app: failover}
+  ports:
+    - {name: http, port: 8600, targetPort: 8600}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: failover
+  namespace: bank
+  labels: {app: failover}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: failover}
+  template:
+    metadata:
+      labels: {app: failover}
+    spec:
+      serviceAccountName: bank-control
+      containers:
+        - name: failover
+          image: bank/platform:latest
+          imagePullPolicy: IfNotPresent
+          args: ["failover"]
+          env:
+            - {name: ROLE, value: failover}
+            - {name: FAILOVER_PORT, value: "8600"}
+            - name: REGISTRY_URL
+              value: http://registry:8500
+            - name: REGISTRY_DB_PATH
+              value: /data/registry.db
+            - name: FAILOVER_INTERVAL
+              valueFrom: {configMapKeyRef: {name: bank-config, key: FAILOVER_INTERVAL}}
+            - name: FAILOVER_TIMEOUT
+              valueFrom: {configMapKeyRef: {name: bank-config, key: FAILOVER_TIMEOUT}}
+            - name: FAILOVER_THRESHOLD
+              valueFrom: {configMapKeyRef: {name: bank-config, key: FAILOVER_THRESHOLD}}
+            - name: FAILOVER_STARTUP_GRACE
+              valueFrom: {configMapKeyRef: {name: bank-config, key: FAILOVER_STARTUP_GRACE}}
+            - name: INTERNAL_TOKEN
+              valueFrom: {secretKeyRef: {name: bank-secrets, key: INTERNAL_TOKEN}}
+          ports:
+            - {name: http, containerPort: 8600}
+          readinessProbe:
+            httpGet: {path: /health, port: 8600}
+            initialDelaySeconds: 2
+            periodSeconds: 3
+          resources:
+            requests: {cpu: "25m", memory: "64Mi"}
+            limits: {cpu: "200m", memory: "256Mi"}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: selfhealer
+  namespace: bank
+  labels: {app: selfhealer}
+spec:
+  selector: {app: selfhealer}
+  ports:
+    - {name: http, port: 8700, targetPort: 8700}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: selfhealer
+  namespace: bank
+  labels: {app: selfhealer}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: selfhealer}
+  template:
+    metadata:
+      labels: {app: selfhealer}
+    spec:
+      serviceAccountName: bank-control
+      containers:
+        - name: selfhealer
+          image: bank/platform:latest
+          imagePullPolicy: IfNotPresent
+          args: ["k8s-selfhealer"]
+          env:
+            - {name: ROLE, value: k8s-selfhealer}
+            - {name: REGISTRY_URL, value: "http://registry:8500"}
+            - {name: NAMESPACE, value: bank}
+            - {name: DESIRED_REPLICAS, value: "2"}
+            - {name: HEAL_INTERVAL, value: "3.0"}
+          ports:
+            - {name: http, containerPort: 8700}
+          resources:
+            requests: {cpu: "25m", memory: "64Mi"}
+            limits: {cpu: "200m", memory: "256Mi"}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: bank-control
+  namespace: bank
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: bank-control
+  namespace: bank
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "endpoints", "services"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "replicasets"]
+    verbs: ["get", "list", "watch", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: bank-control
+  namespace: bank
+subjects:
+  - kind: ServiceAccount
+    name: bank-control
+    namespace: bank
+roleRef:
+  kind: Role
+  name: bank-control
+  apiGroup: rbac.authorization.k8s.io

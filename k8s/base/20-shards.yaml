@@ -1,0 +1,309 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: shard-a-db
+  namespace: bank
+  labels: {app: shard-a-db, shard: A}
+spec:
+  clusterIP: None
+  selector: {app: shard-a-db}
+  ports:
+    - {name: http, port: 8080, targetPort: 8080}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: shard-a-db
+  namespace: bank
+  labels: {app: shard-a-db, shard: A}
+spec:
+  serviceName: shard-a-db
+  replicas: 2
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {app: shard-a-db}
+  template:
+    metadata:
+      labels: {app: shard-a-db, shard: A}
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: db
+          image: bank/platform:latest
+          imagePullPolicy: IfNotPresent
+          args: ["shard"]
+          env:
+            - name: ROLE
+              value: shard
+            - name: CLUSTER
+              value: kubernetes
+            - name: SHARD
+              value: "A"
+            - name: SHARD_DB
+              value: /data/shard-A.db
+            - name: SHARD_PORT
+              value: "8080"
+            - name: SHARD_RANGES
+              valueFrom: {configMapKeyRef: {name: bank-config, key: SHARD_RANGES}}
+            - name: SEED_BASE_CENTS
+              valueFrom: {configMapKeyRef: {name: bank-config, key: SEED_BASE_CENTS}}
+            - name: SEED_STEP_CENTS
+              valueFrom: {configMapKeyRef: {name: bank-config, key: SEED_STEP_CENTS}}
+            - name: SYNC_REPLICATION
+              valueFrom: {configMapKeyRef: {name: bank-config, key: SYNC_REPLICATION}}
+            - name: SYNC_STANDBYS
+              valueFrom: {configMapKeyRef: {name: bank-config, key: SYNC_STANDBYS}}
+            - name: SYNC_TIMEOUT_SECONDS
+              valueFrom: {configMapKeyRef: {name: bank-config, key: SYNC_TIMEOUT_SECONDS}}
+            - name: REPLICATE_INTERVAL
+              valueFrom: {configMapKeyRef: {name: bank-config, key: REPLICATE_INTERVAL}}
+            - name: K8S_POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - name: MEMBER_ID
+              value: "http://$(K8S_POD_NAME).shard-a-db.bank.svc.cluster.local:8080"
+            - name: STANDBY_URLS
+              value: "http://shard-a-db-1.shard-a-db.bank.svc.cluster.local:8080"
+            - {name: REGISTRY_URL, value: "http://registry:8500"}
+            - name: PRIMARY_URL
+              value: "http://shard-a-db-0.shard-a-db.bank.svc.cluster.local:8080"
+          ports:
+            - {name: http, containerPort: 8080}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+          readinessProbe:
+            httpGet: {path: /health, port: 8080}
+            initialDelaySeconds: 2
+            periodSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: {path: /health, port: 8080}
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            failureThreshold: 4
+          resources:
+            requests: {cpu: "50m", memory: "128Mi"}
+            limits: {cpu: "400m", memory: "384Mi"}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: standard
+        resources:
+          requests:
+            storage: 512Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shard-a-app
+  namespace: bank
+  labels: {app: shard-a-app, shard: A}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: shard-a-app}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  template:
+    metadata:
+      labels: {app: shard-a-app, shard: A}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: app
+          image: bank/platform:latest
+          imagePullPolicy: IfNotPresent
+          args: ["frontend"]
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep 8"]
+          env:
+            - name: ROLE
+              value: frontend
+            - name: SHARD
+              value: "A"
+            - name: FRONTEND_PORT
+              value: "8080"
+            - name: REGISTRY_URL
+              value: http://registry:8500
+            - name: PEER_TIMEOUT_SECONDS
+              value: "12.0"
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /health, port: 8080}
+            initialDelaySeconds: 2
+            periodSeconds: 3
+          livenessProbe:
+            httpGet: {path: /health, port: 8080}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: {cpu: "25m", memory: "64Mi"}
+            limits: {cpu: "300m", memory: "256Mi"}
+      volumes: []
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: shard-a-app
+  namespace: bank
+  labels: {app: shard-a-app, shard: A}
+spec:
+  selector: {app: shard-a-app}
+  ports:
+    - {name: http, port: 8080, targetPort: 8080}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: shard-b-db
+  namespace: bank
+  labels: {app: shard-b-db, shard: B}
+spec:
+  clusterIP: None
+  selector: {app: shard-b-db}
+  ports:
+    - {name: http, port: 8080, targetPort: 8080}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: shard-b-db
+  namespace: bank
+  labels: {app: shard-b-db, shard: B}
+spec:
+  serviceName: shard-b-db
+  replicas: 2
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {app: shard-b-db}
+  template:
+    metadata:
+      labels: {app: shard-b-db, shard: B}
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: db
+          image: bank/platform:latest
+          imagePullPolicy: IfNotPresent
+          args: ["shard"]
+          env:
+            - {name: ROLE, value: shard}
+            - {name: CLUSTER, value: kubernetes}
+            - {name: SHARD, value: "B"}
+            - {name: SHARD_DB, value: /data/shard-B.db}
+            - {name: SHARD_PORT, value: "8080"}
+            - name: SHARD_RANGES
+              valueFrom: {configMapKeyRef: {name: bank-config, key: SHARD_RANGES}}
+            - name: SEED_BASE_CENTS
+              valueFrom: {configMapKeyRef: {name: bank-config, key: SEED_BASE_CENTS}}
+            - name: SEED_STEP_CENTS
+              valueFrom: {configMapKeyRef: {name: bank-config, key: SEED_STEP_CENTS}}
+            - name: SYNC_REPLICATION
+              valueFrom: {configMapKeyRef: {name: bank-config, key: SYNC_REPLICATION}}
+            - name: SYNC_STANDBYS
+              valueFrom: {configMapKeyRef: {name: bank-config, key: SYNC_STANDBYS}}
+            - name: SYNC_TIMEOUT_SECONDS
+              valueFrom: {configMapKeyRef: {name: bank-config, key: SYNC_TIMEOUT_SECONDS}}
+            - name: REPLICATE_INTERVAL
+              valueFrom: {configMapKeyRef: {name: bank-config, key: REPLICATE_INTERVAL}}
+            - name: K8S_POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - name: MEMBER_ID
+              value: "http://$(K8S_POD_NAME).shard-b-db.bank.svc.cluster.local:8080"
+            - name: STANDBY_URLS
+              value: "http://shard-b-db-1.shard-b-db.bank.svc.cluster.local:8080"
+            - {name: REGISTRY_URL, value: "http://registry:8500"}
+            - name: PRIMARY_URL
+              value: "http://shard-b-db-0.shard-b-db.bank.svc.cluster.local:8080"
+          ports:
+            - {name: http, containerPort: 8080}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+          readinessProbe:
+            httpGet: {path: /health, port: 8080}
+            initialDelaySeconds: 2
+            periodSeconds: 3
+          livenessProbe:
+            httpGet: {path: /health, port: 8080}
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            failureThreshold: 4
+          resources:
+            requests: {cpu: "50m", memory: "128Mi"}
+            limits: {cpu: "400m", memory: "384Mi"}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: standard
+        resources:
+          requests:
+            storage: 512Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shard-b-app
+  namespace: bank
+  labels: {app: shard-b-app, shard: B}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: shard-b-app}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  template:
+    metadata:
+      labels: {app: shard-b-app, shard: B}
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: app
+          image: bank/platform:latest
+          imagePullPolicy: IfNotPresent
+          args: ["frontend"]
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep 8"]
+          env:
+            - {name: ROLE, value: frontend}
+            - {name: SHARD, value: "B"}
+            - {name: FRONTEND_PORT, value: "8080"}
+            - {name: REGISTRY_URL, value: http://registry:8500}
+            - {name: PEER_TIMEOUT_SECONDS, value: "12.0"}
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /health, port: 8080}
+            initialDelaySeconds: 2
+            periodSeconds: 3
+          livenessProbe:
+            httpGet: {path: /health, port: 8080}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: {cpu: "25m", memory: "64Mi"}
+            limits: {cpu: "300m", memory: "256Mi"}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: shard-b-app
+  namespace: bank
+  labels: {app: shard-b-app, shard: B}
+spec:
+  selector: {app: shard-b-app}
+  ports:
+    - {name: http, port: 8080, targetPort: 8080}

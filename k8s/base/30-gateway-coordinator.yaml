@@ -1,0 +1,133 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: bank
+  labels: {app: gateway}
+spec:
+  type: NodePort
+  selector: {app: gateway}
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+      nodePort: 30800
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: bank
+  labels: {app: gateway}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: gateway}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  template:
+    metadata:
+      labels: {app: gateway}
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: gateway
+          image: bank/platform:latest
+          imagePullPolicy: IfNotPresent
+          args: ["gateway"]
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep 8"]
+          env:
+            - {name: ROLE, value: gateway}
+            - {name: GATEWAY_PORT, value: "8000"}
+            - name: SHARD_REPLICAS
+              value: >-
+                A:http://shard-a-app:8080,
+                B:http://shard-b-app:8080
+            - name: SHARD_RANGES
+              valueFrom: {configMapKeyRef: {name: bank-config, key: SHARD_RANGES}}
+            - name: REPLICA_STRATEGY
+              valueFrom: {configMapKeyRef: {name: bank-config, key: REPLICA_STRATEGY}}
+            - {name: COORDINATOR_URL, value: "http://coordinator:8100"}
+            - {name: REGISTRY_URL, value: "http://registry:8500"}
+            - {name: REGISTRY_DB_PATH, value: "/tmp/registry-cache.db"}
+          ports:
+            - {name: http, containerPort: 8000}
+          readinessProbe:
+            httpGet: {path: /health, port: 8000}
+            initialDelaySeconds: 2
+            periodSeconds: 3
+          livenessProbe:
+            httpGet: {path: /health, port: 8000}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: {cpu: "50m", memory: "128Mi"}
+            limits: {cpu: "400m", memory: "384Mi"}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: coordinator
+  namespace: bank
+  labels: {app: coordinator}
+spec:
+  clusterIP: None
+  selector: {app: coordinator}
+  ports:
+    - {name: http, port: 8100, targetPort: 8100}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: coordinator
+  namespace: bank
+  labels: {app: coordinator}
+spec:
+  serviceName: coordinator
+  replicas: 1
+  selector:
+    matchLabels: {app: coordinator}
+  template:
+    metadata:
+      labels: {app: coordinator}
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: coordinator
+          image: bank/platform:latest
+          imagePullPolicy: IfNotPresent
+          args: ["coordinator"]
+          env:
+            - {name: ROLE, value: coordinator}
+            - {name: COORDINATOR_PORT, value: "8100"}
+            - {name: COORDINATOR_DB_PATH, value: /data/coordinator.db}
+            - {name: GATEWAY_URL, value: "http://gateway:8000"}
+          ports:
+            - {name: http, containerPort: 8100}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+          readinessProbe:
+            httpGet: {path: /health, port: 8100}
+            initialDelaySeconds: 2
+            periodSeconds: 3
+          livenessProbe:
+            httpGet: {path: /health, port: 8100}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: {cpu: "50m", memory: "128Mi"}
+            limits: {cpu: "400m", memory: "384Mi"}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: standard
+        resources:
+          requests:
+            storage: 256Mi

@@ -1,0 +1,43 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: bank
+  labels:
+    app.kubernetes.io/part-of: bank-platform
+    assignment: "3"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bank-config
+  namespace: bank
+data:
+  SHARD_RANGES: "A:A0001-A1000,B:A1001-A2000"
+  SHARD_ACCOUNTS: ""
+  REPLICA_STRATEGY: "least_connections"
+  SYNC_REPLICATION: "1"
+  SYNC_STANDBYS: "1"
+  SYNC_TIMEOUT_SECONDS: "2.0"
+  REPLICATE_INTERVAL: "0.5"
+  FAILOVER_INTERVAL: "2.0"
+  FAILOVER_TIMEOUT: "2.0"
+  FAILOVER_THRESHOLD: "3"
+  FAILOVER_STARTUP_GRACE: "45.0"
+  SHARD_PORT: "8080"
+  FRONTEND_PORT: "8080"
+  GATEWAY_PORT: "8000"
+  COORDINATOR_PORT: "8100"
+  SHARDMAP_PORT: "8500"
+  FAILOVER_PORT: "8600"
+  SEED_BASE_CENTS: "100000"
+  SEED_STEP_CENTS: "100"
+  LOG_LEVEL: "INFO"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: bank-secrets
+  namespace: bank
+type: Opaque
+stringData:
+  INTERNAL_TOKEN: "bank-assignment-3-internal-token"

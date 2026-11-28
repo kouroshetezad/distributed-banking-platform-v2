@@ -1,0 +1,132 @@
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: shard-a-app
+  namespace: bank
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: shard-a-app}
+  minReplicas: 2
+  maxReplicas: 4
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 15
+      policies:
+        - {type: Percent, value: 100, periodSeconds: 30}
+    scaleDown:
+      stabilizationWindowSeconds: 120
+      policies:
+        - {type: Pods, value: 1, periodSeconds: 60}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: 60}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: shard-b-app
+  namespace: bank
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: shard-b-app}
+  minReplicas: 2
+  maxReplicas: 4
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 15
+      policies:
+        - {type: Percent, value: 100, periodSeconds: 30}
+    scaleDown:
+      stabilizationWindowSeconds: 120
+      policies:
+        - {type: Pods, value: 1, periodSeconds: 60}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: 60}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: bank-gateway
+  namespace: bank
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "30"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: bank.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: gateway
+                port: {number: 8000}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: shard-a-db-lockdown
+  namespace: bank
+spec:
+  podSelector:
+    matchLabels: {app: shard-a-db}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: shard-a-app}}
+        - podSelector: {matchLabels: {app: failover}}
+        - podSelector: {matchLabels: {app: registry}}
+      ports:
+        - {protocol: TCP, port: 8080}
+    - from:
+        - podSelector: {matchLabels: {shard: A}}
+      ports:
+        - {protocol: TCP, port: 8080}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: shard-b-db-lockdown
+  namespace: bank
+spec:
+  podSelector:
+    matchLabels: {app: shard-b-db}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: shard-b-app}}
+        - podSelector: {matchLabels: {app: failover}}
+        - podSelector: {matchLabels: {app: registry}}
+      ports:
+        - {protocol: TCP, port: 8080}
+    - from:
+        - podSelector: {matchLabels: {shard: B}}
+      ports:
+        - {protocol: TCP, port: 8080}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: registry-lockdown
+  namespace: bank
+spec:
+  podSelector:
+    matchLabels: {app: registry}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: gateway}}
+        - podSelector: {matchLabels: {app: shard-a-app}}
+        - podSelector: {matchLabels: {app: shard-b-app}}
+        - podSelector: {matchLabels: {app: shard-a-db}}
+        - podSelector: {matchLabels: {app: shard-b-db}}
+        - podSelector: {matchLabels: {app: failover}}
+        - podSelector: {matchLabels: {app: selfhealer}}
+        - podSelector: {matchLabels: {app: bank-bootstrap}}
+      ports:
+        - {protocol: TCP, port: 8500}
